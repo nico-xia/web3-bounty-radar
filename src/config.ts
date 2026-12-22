@@ -68,7 +68,12 @@ function resolveNetworkPreset(rawNetwork: string | undefined): {
   };
 }
 
-export function loadConfig(env: Record<string, string | undefined> = process.env): AppConfig {
+function getDefaultEnv(): Record<string, string | undefined> {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return proc?.env ?? {};
+}
+
+export function loadConfig(env: Record<string, string | undefined> = getDefaultEnv()): AppConfig {
   const port = parsePositiveInt(env.PORT, 8787);
   const host = env.HOST?.trim() || "0.0.0.0";
   const publicBaseUrl = (env.PUBLIC_BASE_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, "");

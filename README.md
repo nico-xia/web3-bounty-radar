@@ -94,7 +94,46 @@ curl -s -X POST http://localhost:8787/mcp \
 
 ## One-Click Deployment & Directory Registration
 
-### 1. Deploy Public HTTPS Service (Docker / Fly.io / Railway / Render)
+The routing layer (`src/fetch-handler.ts`) is 100% pure Web Fetch API (`handleFetchRequest(request, env)`) with zero Node-only runtime dependencies, so you can deploy to public HTTPS edge networks in under 1 minute at **$0/month**.
+
+### 1A. 1-Minute Zero-Cost Deploy to Cloudflare Workers (Recommended)
+
+Pre-configured via `wrangler.toml` and `src/worker.ts`:
+
+```bash
+# 1. Authenticate with Cloudflare (free tier: 100,000 requests/day)
+npx wrangler login
+
+# 2. (Optional) Configure production CDP Mainnet & GitHub secrets
+npx wrangler secret put CDP_API_KEY_ID
+npx wrangler secret put CDP_API_KEY_SECRET
+npx wrangler secret put GITHUB_TOKEN
+
+# 3. Deploy to public HTTPS edge (*.workers.dev)
+npx wrangler deploy
+```
+
+Local edge emulation before deploying:
+
+```bash
+npx wrangler dev
+```
+
+### 1B. 1-Minute Zero-Cost Deploy to Vercel
+
+Pre-configured via `vercel.json` and `api/index.ts` (Web Fetch API handler):
+
+```bash
+# 1. Link & deploy to public HTTPS (*.vercel.app)
+npx vercel --prod
+
+# 2. (Optional) Add production environment secrets
+npx vercel env add CDP_API_KEY_ID production
+npx vercel env add CDP_API_KEY_SECRET production
+npx vercel env add GITHUB_TOKEN production
+```
+
+### 1C. Self-Host via Docker / Fly.io / Railway / Render
 
 ```bash
 docker build -t web3-bounty-radar .

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { formatUsdcFromAtomic, type AppConfig } from "../config.ts";
 import type {
   FetchLike,
@@ -392,8 +391,32 @@ export function build402Body(
   };
 }
 
+function encodeUtf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function decodeUtf8Base64(base64: string): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function encodeBase64Json(value: unknown): string {
-  return Buffer.from(JSON.stringify(value), "utf8").toString("base64");
+  return encodeUtf8Base64(JSON.stringify(value));
 }
 
 export function parsePaymentHeader(rawHeader: string): { ok: true; payload: X402PaymentPayload } | { ok: false; error: string } {
@@ -407,7 +430,7 @@ export function parsePaymentHeader(rawHeader: string): { ok: true; payload: X402
     // Support standard base64-encoded JSON as well as raw JSON fallback
     const jsonText = trimmed.startsWith("{")
       ? trimmed
-      : Buffer.from(trimmed, "base64").toString("utf8");
+      : decodeUtf8Base64(trimmed);
     parsed = JSON.parse(jsonText);
   } catch {
     return { ok: false, error: "Malformed X-PAYMENT header: expected base64-encoded JSON" };
@@ -444,12 +467,12 @@ function networksMatch(submitted: string, config: AppConfig): boolean {
   return norm === config.network.toLowerCase() || norm === config.networkAlias.toLowerCase();
 }
 
-function fingerprintPayment(rawHeader: string, payload: X402PaymentPayload): string {
+async function fingerprintPayment(rawHeader: string, payload: X402PaymentPayload): Promise<string> {
   const auth = payload.payload.authorization as Record<string, unknown> | undefined;
   const nonce = typeof auth?.nonce === "string" ? auth.nonce : "";
   const sig = typeof payload.payload.signature === "string" ? payload.payload.signature : "";
   const basis = nonce || sig ? `${payload.network}:${nonce}:${sig}` : rawHeader;
-  return createHash("sha256").update(basis).digest("hex");
+  return sha256Hex(basis);
 }
 
 function buildFacilitatorHeaders(config: AppConfig): Record<string, string> {
@@ -486,7 +509,7 @@ export async function verifyAndSettlePayment(
     };
   }
 
-  const replayKey = fingerprintPayment(rawHeader, paymentPayload);
+  const replayKey = await fingerprintPayment(rawHeader, paymentPayload);
   if (replayCache?.has(replayKey)) {
     return {
       ok: false,
