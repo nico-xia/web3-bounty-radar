@@ -106,7 +106,7 @@ async function startMockFacilitator(): Promise<{ server: http.Server; url: strin
       const sig = parsed.paymentPayload?.payload?.signature;
       res.writeHead(200, { "Content-Type": "application/json" });
       if (req.url === "/verify") {
-        const valid = sig === "0xvalid_sig_1" || sig === "0xvalid_sig_2";
+        const valid = sig === "0xvalid_sig_1" || sig === "0xvalid_sig_2" || sig === "0xvalid_sig_mcp";
         res.end(JSON.stringify({
           isValid: valid,
           invalidReason: valid ? undefined : "invalid_signature",
@@ -131,7 +131,7 @@ async function startMockFacilitator(): Promise<{ server: http.Server; url: strin
   return { server, url: `http://127.0.0.1:${port}` };
 }
 
-test("HTTP API end-to-end: health, discovery, preview, 402 gate, facilitator verification & search", async (t) => {
+test("HTTP API end-to-end: health, discovery, OpenAPI, MCP card, Bazaar 402 gate, facilitator verification & search", async (t) => {
   const facilitator = await startMockFacilitator();
   t.after(() => facilitator.server.close());
 
@@ -161,16 +161,58 @@ test("HTTP API end-to-end: health, discovery, preview, 402 gate, facilitator ver
   assert.equal(health.x402.network, DEFAULT_NETWORK);
   assert.equal(health.x402.asset, DEFAULT_ASSET_BASE_USDC);
 
-  // 2. /.well-known/x402
+  // 2. /.well-known/x402 with extensions.bazaar
   const discRes = await fetch(`${baseUrl}/.well-known/x402`);
   assert.equal(discRes.status, 200);
-  const disc = (await discRes.json()) as { payment: { payTo: string; network: string; asset: string }; resources: unknown[] };
+  const disc = (await discRes.json()) as {
+    payment: { payTo: string; network: string; asset: string };
+    resources: { path: string; extensions: { bazaar: { info: { input: unknown; output: { example: unknown } }; schema: { $schema: string } } } }[];
+  };
   assert.equal(disc.payment.payTo, DEFAULT_PAY_TO);
   assert.equal(disc.payment.network, DEFAULT_NETWORK);
   assert.equal(disc.payment.asset, DEFAULT_ASSET_BASE_USDC);
   assert.equal(disc.resources.length, 2);
+  assert.equal(disc.resources[0].extensions.bazaar.schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+  assert.ok(disc.resources[1].extensions.bazaar.info.output.example);
 
-  // 3. /v1/bounties/preview (free, top 3 redacted, honeypot excluded)
+  // 3. GET /openapi.json (OpenAPI 3.1.0)
+  const openapiRes = await fetch(`${baseUrl}/openapi.json`);
+  assert.equal(openapiRes.status, 200);
+  const openapi = (await openapiRes.json()) as {
+    openapi: string;
+    info: { title: string };
+    servers: { url: string }[];
+    paths: Record<string, unknown>;
+    components: { schemas: Record<string, unknown>; securitySchemes: Record<string, unknown> };
+  };
+  assert.equal(openapi.openapi, "3.1.0");
+  assert.equal(openapi.info.title, "web3-bounty-radar");
+  assert.equal(openapi.servers[0].url, baseUrl);
+  assert.ok(openapi.paths["/v1/bounties/verified"]);
+  assert.ok(openapi.paths["/v1/bounties/search"]);
+  assert.ok(openapi.paths["/mcp"]);
+  assert.ok(openapi.paths["/.well-known/mcp/server-card.json"]);
+  assert.ok(openapi.components.schemas.X402PaymentRequired);
+  assert.ok(openapi.components.securitySchemes.x402Payment);
+
+  // 4. GET /.well-known/mcp/server-card.json
+  const cardRes = await fetch(`${baseUrl}/.well-known/mcp/server-card.json`);
+  assert.equal(cardRes.status, 200);
+  const card = (await cardRes.json()) as {
+    serverInfo: { name: string };
+    transport: { type: string; endpoint: string };
+    tools: { name: string }[];
+    authentication: { x402: { payTo: string } };
+    documentation: string;
+  };
+  assert.equal(card.serverInfo.name, "web3-bounty-radar");
+  assert.equal(card.transport.type, "streamable-http");
+  assert.equal(card.transport.endpoint, `${baseUrl}/mcp`);
+  assert.equal(card.tools.length, 4);
+  assert.equal(card.authentication.x402.payTo, DEFAULT_PAY_TO);
+  assert.equal(card.documentation, `${baseUrl}/openapi.json`);
+
+  // 5. /v1/bounties/preview (free, top 3 redacted, honeypot excluded)
   const prevRes = await fetch(`${baseUrl}/v1/bounties/preview`);
   assert.equal(prevRes.status, 200);
   const prev = (await prevRes.json()) as { totalVerified: number; preview: { redacted: boolean }[] };
@@ -178,17 +220,32 @@ test("HTTP API end-to-end: health, discovery, preview, 402 gate, facilitator ver
   assert.equal(prev.preview.length, 3);
   assert.ok(prev.preview.every((p) => p.redacted === true));
 
-  // 4. /v1/bounties/verified without X-PAYMENT -> 402 Payment Required
+  // 6. /v1/bounties/verified without X-PAYMENT -> 402 Payment Required + extensions.bazaar
   const unpaidRes = await fetch(`${baseUrl}/v1/bounties/verified`);
   assert.equal(unpaidRes.status, 402);
   assert.ok(unpaidRes.headers.get("payment-required"));
-  const unpaidBody = (await unpaidRes.json()) as { x402Version: number; accepts: { payTo: string; network: string; asset: string }[] };
+  const unpaidBody = (await unpaidRes.json()) as {
+    x402Version: number;
+    accepts: { payTo: string; network: string; asset: string }[];
+    extensions: { bazaar: { info: { input: { method: string }; output: { type: string; example: Record<string, unknown> } }; schema: Record<string, unknown> } };
+  };
   assert.equal(unpaidBody.x402Version, 1);
   assert.equal(unpaidBody.accepts[0].payTo, DEFAULT_PAY_TO);
   assert.equal(unpaidBody.accepts[0].network, DEFAULT_NETWORK);
   assert.equal(unpaidBody.accepts[0].asset, DEFAULT_ASSET_BASE_USDC);
+  assert.equal(unpaidBody.extensions.bazaar.info.input.method, "GET");
+  assert.equal(unpaidBody.extensions.bazaar.info.output.type, "json");
+  assert.ok(unpaidBody.extensions.bazaar.schema);
 
-  // 5. /v1/bounties/verified with valid X-PAYMENT -> 200 + receipt + verified items
+  // 7. /v1/bounties/search without X-PAYMENT -> 402 with search Bazaar schema
+  const unpaidSearchRes = await fetch(`${baseUrl}/v1/bounties/search`);
+  assert.equal(unpaidSearchRes.status, 402);
+  const unpaidSearchBody = (await unpaidSearchRes.json()) as {
+    extensions: { bazaar: { info: { input: { queryParams: { q?: string } } } } };
+  };
+  assert.equal(unpaidSearchBody.extensions.bazaar.info.input.queryParams.q, "solidity");
+
+  // 8. /v1/bounties/verified with valid X-PAYMENT -> 200 + receipt + verified items
   const validPayment1 = encodeBase64Json({
     x402Version: 1,
     scheme: "exact",
@@ -210,13 +267,13 @@ test("HTTP API end-to-end: health, discovery, preview, 402 gate, facilitator ver
   assert.equal(paidBody.paymentReceipt.transaction, "0xsettled_base_tx_001");
   assert.ok(paidBody.items.every((it) => it.id !== "github-usdc:honeypot"));
 
-  // 6. Replay of same payment header -> 402
+  // 9. Replay of same payment header -> 402
   const replayRes = await fetch(`${baseUrl}/v1/bounties/verified`, {
     headers: { "X-PAYMENT": validPayment1 }
   });
   assert.equal(replayRes.status, 402);
 
-  // 7. /v1/bounties/search with valid X-PAYMENT -> filtered results
+  // 10. /v1/bounties/search with valid X-PAYMENT -> filtered results
   const validPayment2 = encodeBase64Json({
     x402Version: 1,
     scheme: "exact",
@@ -231,11 +288,123 @@ test("HTTP API end-to-end: health, discovery, preview, 402 gate, facilitator ver
   assert.equal(searchBody.totalMatched, 1);
   assert.equal(searchBody.items[0].id, "github-wave:2001");
 
-  // 8. 404 & 405
+  // 11. 404 & 405
   const notFound = await fetch(`${baseUrl}/does-not-exist`);
   assert.equal(notFound.status, 404);
   const methodNotAllowed = await fetch(`${baseUrl}/health`, { method: "POST" });
   assert.equal(methodNotAllowed.status, 405);
+  const mcpGetNotAllowed = await fetch(`${baseUrl}/mcp`);
+  assert.equal(mcpGetNotAllowed.status, 405);
+});
+
+test("POST /mcp Streamable HTTP JSON-RPC 2.0 handles initialize, notifications, tools/list, and tools/call", async (t) => {
+  const facilitator = await startMockFacilitator();
+  t.after(() => facilitator.server.close());
+
+  const config = loadConfig({
+    X402_FACILITATOR_URL: facilitator.url,
+    PORT: "0"
+  });
+  const radar = new BountyRadar({
+    sourceFetcher: async () => [
+      { source: "fixture", ok: true, items: FIXTURE_BOUNTIES }
+    ]
+  });
+
+  const apiServer = createRadarServer({ config, radar });
+  await new Promise<void>((resolve) => apiServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => apiServer.close());
+
+  const port = (apiServer.address() as AddressInfo).port;
+  const mcpUrl = `http://127.0.0.1:${port}/mcp`;
+
+  const postRpc = (body: unknown) =>
+    fetch(mcpUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body)
+    });
+
+  // 1. initialize
+  const initRes = await postRpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+  assert.equal(initRes.status, 200);
+  assert.ok(initRes.headers.get("mcp-protocol-version"));
+  const initBody = (await initRes.json()) as { result: { serverInfo: { name: string } } };
+  assert.equal(initBody.result.serverInfo.name, "web3-bounty-radar");
+
+  // 2. notifications/initialized -> 202 Accepted
+  const notifRes = await postRpc({ jsonrpc: "2.0", method: "notifications/initialized" });
+  assert.equal(notifRes.status, 202);
+
+  // 3. tools/list -> 4 tools
+  const listRes = await postRpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+  assert.equal(listRes.status, 200);
+  const listBody = (await listRes.json()) as { result: { tools: { name: string }[] } };
+  assert.equal(listBody.result.tools.length, 4);
+
+  // 4. tools/call -> bounty_radar_preview (free)
+  const prevRes = await postRpc({
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: { name: "bounty_radar_preview", arguments: { limit: 2 } }
+  });
+  assert.equal(prevRes.status, 200);
+  const prevBody = (await prevRes.json()) as { result: { content: { text: string }[] } };
+  const prevData = JSON.parse(prevBody.result.content[0].text) as { preview: unknown[] };
+  assert.equal(prevData.preview.length, 2);
+
+  // 5. tools/call -> bounty_radar_verified without payment -> 402 error payload with extensions.bazaar
+  const unpaidToolRes = await postRpc({
+    jsonrpc: "2.0",
+    id: 4,
+    method: "tools/call",
+    params: { name: "bounty_radar_verified", arguments: {} }
+  });
+  assert.equal(unpaidToolRes.status, 200);
+  const unpaidToolBody = (await unpaidToolRes.json()) as { result: { isError: boolean; content: { text: string }[] } };
+  assert.equal(unpaidToolBody.result.isError, true);
+  const unpaidToolPayload = JSON.parse(unpaidToolBody.result.content[0].text) as {
+    status: number;
+    extensions: { bazaar: { info: unknown } };
+  };
+  assert.equal(unpaidToolPayload.status, 402);
+  assert.ok(unpaidToolPayload.extensions.bazaar.info);
+
+  // 6. tools/call -> bounty_radar_search with valid payment -> filtered result + receipt
+  const validMcpPayment = encodeBase64Json({
+    x402Version: 1,
+    scheme: "exact",
+    network: "eip155:8453",
+    payload: { signature: "0xvalid_sig_mcp", authorization: { nonce: "0x99" } }
+  });
+  const paidToolRes = await postRpc({
+    jsonrpc: "2.0",
+    id: 5,
+    method: "tools/call",
+    params: { name: "bounty_radar_search", arguments: { x_payment: validMcpPayment, q: "soroban" } }
+  });
+  assert.equal(paidToolRes.status, 200);
+  const paidToolBody = (await paidToolRes.json()) as { result: { content: { text: string }[] } };
+  const paidToolData = JSON.parse(paidToolBody.result.content[0].text) as {
+    totalMatched: number;
+    items: { id: string }[];
+    paymentReceipt: { settled: boolean };
+  };
+  assert.equal(paidToolData.totalMatched, 1);
+  assert.equal(paidToolData.items[0].id, "github-wave:2001");
+  assert.equal(paidToolData.paymentReceipt.settled, true);
+
+  // 7. Malformed JSON -> 400 with -32700; unknown method -> -32601
+  const badJsonRes = await postRpc("{invalid json");
+  assert.equal(badJsonRes.status, 400);
+  const badJsonBody = (await badJsonRes.json()) as { error: { code: number } };
+  assert.equal(badJsonBody.error.code, -32700);
+
+  const unknownMethodRes = await postRpc({ jsonrpc: "2.0", id: 6, method: "does/notExist" });
+  assert.equal(unknownMethodRes.status, 200);
+  const unknownMethodBody = (await unknownMethodRes.json()) as { error: { code: number } };
+  assert.equal(unknownMethodBody.error.code, -32601);
 });
 
 test("MCP stdio server responds to initialize, tools/list, and x402 info", async () => {

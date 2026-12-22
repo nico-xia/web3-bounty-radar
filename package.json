@@ -1,6 +1,6 @@
 {
   "name": "web3-bounty-radar",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "KYC-free, x402-monetized Web3 & OSS bounty intelligence API and MCP server paying Base USDC directly to EVM wallets.",
   "type": "module",
   "license": "MIT",
@@ -21,6 +21,8 @@
   },
   "keywords": [
     "x402",
+    "x402-bazaar",
+    "x402scan",
     "base",
     "usdc",
     "web3",
@@ -28,6 +30,8 @@
     "immunefi",
     "stellar-wave",
     "mcp",
+    "mcp-server",
+    "openapi",
     "http-402"
   ]
 }

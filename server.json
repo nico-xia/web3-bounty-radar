@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.nico-xia/web3-bounty-radar",
+  "title": "Web3 Bounty Radar",
+  "description": "KYC-free real-time Web3 & OSS bounty intelligence API and MCP server monetized with x402 Base USDC micropayments.",
+  "version": "1.1.0",
+  "repository": {
+    "url": "https://github.com/nico-xia/web3-bounty-radar",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://radar.example.com/mcp"
+    }
+  ]
+}

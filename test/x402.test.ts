@@ -1,7 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_ASSET_BASE_USDC, DEFAULT_NETWORK, DEFAULT_PAY_TO, loadConfig } from "../src/config.ts";
 import {
+  CDP_MAINNET_FACILITATOR_URL,
+  DEFAULT_ASSET_BASE_USDC,
+  DEFAULT_NETWORK,
+  DEFAULT_PAY_TO,
+  loadConfig,
+  TESTNET_ASSET_BASE_SEPOLIA_USDC,
+  TESTNET_FACILITATOR_URL,
+  TESTNET_NETWORK
+} from "../src/config.ts";
+import {
+  build402Body,
+  buildBazaarExtension,
   buildDiscoveryDocument,
   buildPaymentRequirements,
   encodeBase64Json,
@@ -15,15 +26,58 @@ const baseConfig = loadConfig({
   X402_FACILITATOR_URL: "https://facilitator.test"
 });
 
-test("buildDiscoveryDocument advertises Base USDC and target payTo wallet", () => {
+test("loadConfig defaults to Base Mainnet CDP Facilitator and supports Base Sepolia testnet preset", () => {
+  const mainnet = loadConfig({});
+  assert.equal(mainnet.network, DEFAULT_NETWORK);
+  assert.equal(mainnet.networkAlias, "base");
+  assert.equal(mainnet.chainId, 8453);
+  assert.equal(mainnet.asset, DEFAULT_ASSET_BASE_USDC);
+  assert.equal(mainnet.facilitatorUrl, CDP_MAINNET_FACILITATOR_URL);
+
+  const testnet = loadConfig({ X402_NETWORK: TESTNET_NETWORK });
+  assert.equal(testnet.network, TESTNET_NETWORK);
+  assert.equal(testnet.networkAlias, "base-sepolia");
+  assert.equal(testnet.chainId, 84532);
+  assert.equal(testnet.asset, TESTNET_ASSET_BASE_SEPOLIA_USDC);
+  assert.equal(testnet.facilitatorUrl, TESTNET_FACILITATOR_URL);
+});
+
+test("buildDiscoveryDocument advertises Base USDC, payTo wallet, OpenAPI, MCP, and extensions.bazaar", () => {
   const doc = buildDiscoveryDocument(baseConfig);
   assert.equal(doc.x402Version, 1);
   assert.equal(doc.payment.payTo, DEFAULT_PAY_TO);
   assert.equal(doc.payment.network, DEFAULT_NETWORK);
   assert.equal(doc.payment.asset, DEFAULT_ASSET_BASE_USDC);
+  assert.equal(doc.service.openapiUrl, "https://radar.example.com/openapi.json");
+  assert.equal(doc.service.mcpEndpoint, "https://radar.example.com/mcp");
+  assert.equal(doc.service.mcpServerCardUrl, "https://radar.example.com/.well-known/mcp/server-card.json");
   assert.equal(doc.resources.length, 2);
   assert.equal(doc.resources[0].path, "/v1/bounties/verified");
   assert.equal(doc.resources[1].path, "/v1/bounties/search");
+
+  for (const res of doc.resources) {
+    assert.ok(res.extensions?.bazaar);
+    assert.equal(res.extensions.bazaar.info.input.type, "http");
+    assert.equal(res.extensions.bazaar.info.input.method, "GET");
+    assert.equal(res.extensions.bazaar.info.output.type, "json");
+    assert.ok(res.extensions.bazaar.info.output.example);
+    assert.equal(res.extensions.bazaar.schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+    assert.ok(res.description.length <= 500);
+  }
+});
+
+test("build402Body includes resource metadata and extensions.bazaar when provided", () => {
+  const reqs = buildPaymentRequirements(
+    baseConfig,
+    "https://radar.example.com/v1/bounties/search",
+    "20000",
+    "Filtered search"
+  );
+  const body = build402Body(reqs, "X-PAYMENT header is required", { bazaar: buildBazaarExtension("search") });
+  assert.equal(body.x402Version, 1);
+  assert.equal(body.resource.url, "https://radar.example.com/v1/bounties/search");
+  assert.ok(body.extensions?.bazaar);
+  assert.equal(body.extensions?.bazaar.info.input.queryParams?.q, "solidity");
 });
 
 test("parsePaymentHeader validates base64 JSON and rejects invalid payloads", () => {

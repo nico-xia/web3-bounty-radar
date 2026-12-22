@@ -10,6 +10,10 @@ export interface AppConfig {
   assetSymbol: string;
   assetDecimals: number;
   facilitatorUrl: string;
+  facilitatorAuthHeader?: string;
+  cdpApiKeyId?: string;
+  cdpApiKeySecret?: string;
+  iconUrl?: string;
   autoSettle: boolean;
   priceVerifiedAtomic: string;
   priceSearchAtomic: string;
@@ -21,6 +25,11 @@ export interface AppConfig {
 export const DEFAULT_PAY_TO = "0x681fe2a52ecee7291c06fc95ee4a0a6dbf625cbc";
 export const DEFAULT_NETWORK = "eip155:8453";
 export const DEFAULT_ASSET_BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+export const CDP_MAINNET_FACILITATOR_URL = "https://api.cdp.coinbase.com/platform/v2/x402";
+
+export const TESTNET_NETWORK = "eip155:84532";
+export const TESTNET_ASSET_BASE_SEPOLIA_USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+export const TESTNET_FACILITATOR_URL = "https://x402.org/facilitator";
 
 function parsePositiveInt(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
@@ -33,23 +42,55 @@ function parseAtomicAmount(value: string | undefined, fallback: string): string 
   return /^[1-9][0-9]*$/.test(value.trim()) ? value.trim() : fallback;
 }
 
+function resolveNetworkPreset(rawNetwork: string | undefined): {
+  network: string;
+  networkAlias: string;
+  chainId: number;
+  defaultAsset: string;
+  defaultFacilitatorUrl: string;
+} {
+  const normalized = (rawNetwork?.trim() || DEFAULT_NETWORK).toLowerCase();
+  if (normalized === TESTNET_NETWORK || normalized === "base-sepolia") {
+    return {
+      network: TESTNET_NETWORK,
+      networkAlias: "base-sepolia",
+      chainId: 84532,
+      defaultAsset: TESTNET_ASSET_BASE_SEPOLIA_USDC,
+      defaultFacilitatorUrl: TESTNET_FACILITATOR_URL
+    };
+  }
+  return {
+    network: rawNetwork?.trim() || DEFAULT_NETWORK,
+    networkAlias: "base",
+    chainId: 8453,
+    defaultAsset: DEFAULT_ASSET_BASE_USDC,
+    defaultFacilitatorUrl: CDP_MAINNET_FACILITATOR_URL
+  };
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): AppConfig {
   const port = parsePositiveInt(env.PORT, 8787);
   const host = env.HOST?.trim() || "0.0.0.0";
   const publicBaseUrl = (env.PUBLIC_BASE_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, "");
+  const preset = resolveNetworkPreset(env.X402_NETWORK);
+  const payTo = env.PAY_TO_ADDRESS?.trim() || env.X402_PAY_TO?.trim() || DEFAULT_PAY_TO;
 
   return {
     host,
     port,
     publicBaseUrl,
-    payTo: env.PAY_TO_ADDRESS?.trim() || DEFAULT_PAY_TO,
-    network: env.X402_NETWORK?.trim() || DEFAULT_NETWORK,
-    networkAlias: "base",
-    chainId: 8453,
-    asset: env.X402_ASSET?.trim() || DEFAULT_ASSET_BASE_USDC,
+    payTo,
+    network: preset.network,
+    networkAlias: preset.networkAlias,
+    chainId: preset.chainId,
+    asset: env.X402_ASSET?.trim() || preset.defaultAsset,
     assetSymbol: "USDC",
     assetDecimals: 6,
-    facilitatorUrl: (env.X402_FACILITATOR_URL?.trim() || "https://x402.org/facilitator").replace(/\/+$/, ""),
+    facilitatorUrl: (env.X402_FACILITATOR_URL?.trim() || preset.defaultFacilitatorUrl).replace(/\/+$/, ""),
+    facilitatorAuthHeader: env.X402_FACILITATOR_AUTH_HEADER?.trim() || undefined,
+    cdpApiKeyId: env.CDP_API_KEY_ID?.trim() || undefined,
+    cdpApiKeySecret: env.CDP_API_KEY_SECRET?.trim() || undefined,
+    iconUrl: env.X402_ICON_URL?.trim() || undefined,
     autoSettle: env.X402_AUTO_SETTLE !== "false",
     priceVerifiedAtomic: parseAtomicAmount(env.PRICE_VERIFIED_USDC_ATOMIC, "50000"),
     priceSearchAtomic: parseAtomicAmount(env.PRICE_SEARCH_USDC_ATOMIC, "20000"),

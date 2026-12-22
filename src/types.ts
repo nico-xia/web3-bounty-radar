@@ -100,6 +100,25 @@ export interface BountyFilterQuery {
   limit?: number;
 }
 
+export interface X402BazaarExtension {
+  info: {
+    input: {
+      type: "http";
+      method: "GET";
+      queryParams?: Record<string, unknown>;
+    };
+    output: {
+      type: "json";
+      example: Record<string, unknown>;
+    };
+  };
+  schema: Record<string, unknown>;
+}
+
+export interface X402Extensions {
+  bazaar: X402BazaarExtension;
+}
+
 export interface X402PaymentRequirements {
   scheme: "exact";
   network: string;
@@ -143,6 +162,10 @@ export interface X402DiscoveryDocument {
     name: string;
     version: string;
     description: string;
+    iconUrl?: string;
+    openapiUrl: string;
+    mcpEndpoint: string;
+    mcpServerCardUrl: string;
   };
   payment: {
     scheme: "exact";
@@ -162,6 +185,7 @@ export interface X402DiscoveryDocument {
     priceUsdc: string;
     description: string;
     accepts: X402PaymentRequirements[];
+    extensions: X402Extensions;
   }[];
 }
 
