@@ -1,0 +1,33 @@
+{
+  "name": "web3-bounty-radar",
+  "version": "1.0.0",
+  "description": "KYC-free, x402-monetized Web3 & OSS bounty intelligence API and MCP server paying Base USDC directly to EVM wallets.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "web3-bounty-radar": "./src/index.ts",
+    "web3-bounty-radar-mcp": "./src/mcp.ts"
+  },
+  "scripts": {
+    "start": "node src/index.ts",
+    "dev": "node --watch src/index.ts",
+    "mcp": "node src/mcp.ts",
+    "test": "node --test test/*.test.ts",
+    "test:unit": "node --test test/scorer.test.ts test/x402.test.ts",
+    "test:integration": "node --test test/server.integration.test.ts"
+  },
+  "keywords": [
+    "x402",
+    "base",
+    "usdc",
+    "web3",
+    "bounty",
+    "immunefi",
+    "stellar-wave",
+    "mcp",
+    "http-402"
+  ]
+}
